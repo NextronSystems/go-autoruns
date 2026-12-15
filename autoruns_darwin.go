@@ -14,6 +14,7 @@ import (
 
 type Plist struct {
 	Label            string   `plist:"Label"`
+	Program          string   `plist:"Program"`
 	ProgramArguments []string `plist:"ProgramArguments"`
 	RunAtLoad        bool     `plist:"RunAtLoad"`
 }
@@ -49,7 +50,7 @@ func parsePlists(entryType string, folders []string) (records []*Autorun) {
 				continue
 			}
 
-			if len(p.ProgramArguments) == 0 {
+			if p.Program == "" && len(p.ProgramArguments) == 0 {
 				continue
 			}
 
@@ -58,7 +59,15 @@ func parsePlists(entryType string, folders []string) (records []*Autorun) {
 				continue
 			}
 
-			imagePath := p.ProgramArguments[0]
+			// launchd executes Program if it is set; ProgramArguments then only
+			// provides argv, with its first element being argv[0]. If Program is
+			// missing, the first element of ProgramArguments is executed instead.
+			// See launchd.plist(5):
+			// https://keith.github.io/xcode-man-pages/launchd.plist.5.html#Program
+			imagePath := p.Program
+			if imagePath == "" {
+				imagePath = p.ProgramArguments[0]
+			}
 			arguments := ""
 			if len(p.ProgramArguments) > 1 {
 				arguments = strings.Join(p.ProgramArguments[1:], " ")
