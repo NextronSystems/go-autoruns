@@ -17,6 +17,40 @@ type Plist struct {
 	Program          string   `plist:"Program"`
 	ProgramArguments []string `plist:"ProgramArguments"`
 	RunAtLoad        bool     `plist:"RunAtLoad"`
+	WorkingDirectory string   `plist:"WorkingDirectory"`
+}
+
+// resolveArgv0 returns the path of the executable that launchd starts for a
+// job without the Program key. launchd passes the first element of
+// ProgramArguments to execvp(3): a name without a slash is looked up in
+// _PATH_STDPATH, any other relative path is relative to the working directory
+// of the job. A name that is in none of the _PATH_STDPATH directories is
+// returned unchanged.
+//
+// Paths are concatenated without lexical cleaning: removing a ".." element
+// lexically names a different file if the element before it is a symlink.
+// See launchd.plist(5):
+// https://keith.github.io/xcode-man-pages/launchd.plist.5.html#ProgramArguments
+func resolveArgv0(argv0, workingDirectory string) string {
+	if filepath.IsAbs(argv0) {
+		return argv0
+	}
+	if strings.Contains(argv0, "/") {
+		if workingDirectory == "" {
+			workingDirectory = "/"
+		}
+		return strings.TrimSuffix(workingDirectory, "/") + "/" + argv0
+	}
+	// _PATH_STDPATH is defined in paths.h of Apple's Libc:
+	// https://github.com/apple-oss-distributions/Libc/blob/main/include/paths.h#L67
+	for _, dir := range []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin"} {
+		candidate := dir + "/" + argv0
+		// Like execvp(3), skip entries that cannot be executed.
+		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
+			return candidate
+		}
+	}
+	return argv0
 }
 
 func parsePlists(entryType string, folders []string) (records []*Autorun) {
@@ -66,7 +100,7 @@ func parsePlists(entryType string, folders []string) (records []*Autorun) {
 			// https://keith.github.io/xcode-man-pages/launchd.plist.5.html#Program
 			imagePath := p.Program
 			if imagePath == "" {
-				imagePath = p.ProgramArguments[0]
+				imagePath = resolveArgv0(p.ProgramArguments[0], p.WorkingDirectory)
 			}
 			arguments := ""
 			if len(p.ProgramArguments) > 1 {

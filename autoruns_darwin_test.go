@@ -19,6 +19,11 @@ func TestParsePlistsProgramKey(t *testing.T) {
 		{"arguments_only", `<key>ProgramArguments</key><array><string>/bin/arg0</string><string>-v</string></array>`, "/bin/arg0", "-v"},
 		{"both", `<key>Program</key><string>/bin/prog</string><key>ProgramArguments</key><array><string>arg0</string><string>-v</string></array>`, "/bin/prog", "-v"},
 		{"neither", ``, "", ""},
+		{"name_in_stdpath", `<key>ProgramArguments</key><array><string>sh</string><string>-c</string></array>`, "/bin/sh", "-c"},
+		{"name_not_in_stdpath", `<key>ProgramArguments</key><array><string>no-such-program</string></array>`, "no-such-program", ""},
+		{"relative_to_root", `<key>ProgramArguments</key><array><string>sub/prog</string></array>`, "/sub/prog", ""},
+		{"relative_with_dot_dot", `<key>WorkingDirectory</key><string>/work/</string><key>ProgramArguments</key><array><string>link/../prog</string></array>`, "/work/link/../prog", ""},
+		{"relative_to_working_directory", `<key>WorkingDirectory</key><string>/work</string><key>ProgramArguments</key><array><string>sub/prog</string></array>`, "/work/sub/prog", ""},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
