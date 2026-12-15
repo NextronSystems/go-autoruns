@@ -1,17 +1,15 @@
-//+build windows
+//go:build windows
 
 package autoruns
 
 import (
 	"errors"
 	"fmt"
-	"io/ioutil"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
-	"github.com/botherder/go-files"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -108,9 +106,7 @@ func stringToAutorun(entryType string, entryLocation string, entryValue string, 
 		}
 	}
 
-	md5, _ := files.HashFile(imagePath, "md5")
-	sha1, _ := files.HashFile(imagePath, "sha1")
-	sha256, _ := files.HashFile(imagePath, "sha256")
+	md5, sha1, sha256 := hashFile(imagePath)
 
 	newAutorun := Autorun{
 		Type:         entryType,
@@ -254,7 +250,7 @@ func windowsGetStartupFiles() (records []*Autorun) {
 		startupPath := filepath.Join(folder, startupBasepath)
 
 		// Get list of files in folder.
-		filesList, err := ioutil.ReadDir(startupPath)
+		filesList, err := os.ReadDir(startupPath)
 		if err != nil {
 			continue
 		}
