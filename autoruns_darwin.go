@@ -1,15 +1,12 @@
 //go:build darwin
-// +build darwin
 
 package autoruns
 
 import (
-	"io/ioutil"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/botherder/go-files"
 	"howett.net/plist"
 )
 
@@ -173,7 +170,7 @@ func parsePlists(entryType string, folders []string) (records []*Autorun) {
 		}
 
 		// Get list of files in folder.
-		filesList, err := ioutil.ReadDir(folder)
+		filesList, err := os.ReadDir(folder)
 		if err != nil {
 			continue
 		}
@@ -219,9 +216,7 @@ func parsePlists(entryType string, folders []string) (records []*Autorun) {
 				arguments = strings.Join(p.ProgramArguments[1:], " ")
 			}
 
-			md5, _ := files.HashFile(imagePath, "md5")
-			sha1, _ := files.HashFile(imagePath, "sha1")
-			sha256, _ := files.HashFile(imagePath, "sha256")
+			md5, sha1, sha256 := hashFile(imagePath)
 
 			newAutorun := Autorun{
 				Type:         entryType,
@@ -260,7 +255,7 @@ func getAutoruns() (records []*Autorun) {
 	}
 	// Launch when specific user logs in
 	launchAgentsUser := []string{}
-	if files, err := ioutil.ReadDir("/Users"); err == nil {
+	if files, err := os.ReadDir("/Users"); err == nil {
 		for _, f := range files {
 			if f.IsDir() {
 				launchAgentsUser = append(launchAgentsUser, filepath.Join("/Users", f.Name(), "Library", "LaunchAgents"))
