@@ -1,4 +1,5 @@
-//+build darwin
+//go:build darwin
+// +build darwin
 
 package autoruns
 
@@ -12,12 +13,81 @@ import (
 	"howett.net/plist"
 )
 
+// KeepAliveConditions is the dictionary form of the KeepAlive key. launchd
+// starts the job and restarts it after it exits as long as one of the
+// conditions holds; otherwise the job only runs on demand. See launchd.plist(5):
+// https://keith.github.io/xcode-man-pages/launchd.plist.5.html#KeepAlive
+//
+// It is restricted to the keys that decide whether launchd starts the job.
+type KeepAliveConditions struct {
+	// AfterInitialDemand defers every condition except PathState until the
+	// job has been launched once for another reason.
+	AfterInitialDemand bool            `plist:"AfterInitialDemand"`
+	SuccessfulExit     *bool           `plist:"SuccessfulExit"`
+	PathState          map[string]bool `plist:"PathState"`
+	OtherJobEnabled    map[string]bool `plist:"OtherJobEnabled"`
+}
+
+// KeepAlive is the value of the KeepAlive key: a boolean, or a dictionary of
+// conditions under which launchd keeps the job alive.
+type KeepAlive struct {
+	// Always is the boolean form.
+	Always bool
+	// Conditions is the dictionary form.
+	Conditions KeepAliveConditions
+}
+
+// UnmarshalPlist decodes a boolean into Always and a dictionary into
+// Conditions.
+func (k *KeepAlive) UnmarshalPlist(unmarshal func(interface{}) error) error {
+	if unmarshal(&k.Always) == nil {
+		return nil
+	}
+	return unmarshal(&k.Conditions)
+}
+
+// startsJob reports whether launchd starts the job to keep it alive.
+//
+// Approximation: PathState and OtherJobEnabled count if they have any entry.
+// Whether the path exists or the other job is enabled is not evaluated.
+func (k *KeepAlive) startsJob() bool {
+	if k.Always {
+		return true
+	}
+	c := k.Conditions
+	if len(c.PathState) > 0 {
+		return true
+	}
+	// AfterInitialDemand defers the remaining conditions until something
+	// else has launched the job.
+	if c.AfterInitialDemand {
+		return false
+	}
+	// SuccessfulExit implies RunAtLoad whatever its value, since the job has
+	// to run once before it has an exit status.
+	return c.SuccessfulExit != nil || len(c.OtherJobEnabled) > 0
+}
+
+// Plist holds the keys of a launchd job definition that are read here, typed
+// as https://keith.github.io/xcode-man-pages/launchd.plist.5.html documents them.
+// It is not a complete list, but restricted to the ones that are relevant for
+// autoruns.
 type Plist struct {
-	Label            string   `plist:"Label"`
-	Program          string   `plist:"Program"`
-	ProgramArguments []string `plist:"ProgramArguments"`
-	RunAtLoad        bool     `plist:"RunAtLoad"`
-	WorkingDirectory string   `plist:"WorkingDirectory"`
+	Label            string    `plist:"Label"`
+	Program          string    `plist:"Program"`
+	ProgramArguments []string  `plist:"ProgramArguments"`
+	RunAtLoad        bool      `plist:"RunAtLoad"`
+	WorkingDirectory string    `plist:"WorkingDirectory"`
+	KeepAlive        KeepAlive `plist:"KeepAlive"`
+	OnDemand         *bool     `plist:"OnDemand"`
+	StartOnMount     bool      `plist:"StartOnMount"`
+	StartInterval    int       `plist:"StartInterval"`
+	// StartCalendarInterval is a dictionary or an array of dictionaries.
+	StartCalendarInterval interface{} `plist:"StartCalendarInterval"`
+	WatchPaths            []string    `plist:"WatchPaths"`
+	QueueDirectories      []string    `plist:"QueueDirectories"`
+	// LaunchEvents maps an event subsystem to its named event descriptors.
+	LaunchEvents map[string]map[string]map[string]interface{} `plist:"LaunchEvents"`
 }
 
 // resolveArgv0 returns the path of the executable that launchd starts for a
@@ -51,6 +121,48 @@ func resolveArgv0(argv0, workingDirectory string) string {
 		}
 	}
 	return argv0
+}
+
+// startsAutomatically reports whether launchd starts the job without a
+// request from a client: at load, to keep it alive, on a schedule, when a
+// watched path changes, when a filesystem is mounted, or on a system event.
+// Jobs that are only started through their sockets or Mach services do not
+// count.
+//
+// whether launchd loads the job at all (Disabled,
+// LimitLoadToHosts, LimitLoadToSessionType, launchctl overrides) is not
+// considered.
+func (p *Plist) startsAutomatically() bool {
+	switch interval := p.StartCalendarInterval.(type) {
+	case map[string]interface{}:
+		// Keys missing from the dictionary are wildcards, so an empty one
+		// is a schedule as well.
+		return true
+	case []interface{}:
+		// Approximation: the elements are not checked to be dictionaries.
+		if len(interval) > 0 {
+			return true
+		}
+	}
+	// An event subsystem only starts the job if it has a named event.
+	//
+	// Approximation: any named event counts. Neither the subsystem nor the
+	// event descriptor is checked for an event that can actually occur.
+	for _, events := range p.LaunchEvents {
+		if len(events) > 0 {
+			return true
+		}
+	}
+	// Approximation: StartInterval has no upper bound here, and the entries of
+	// WatchPaths and QueueDirectories are not checked to be usable paths.
+	return p.RunAtLoad ||
+		p.KeepAlive.startsJob() ||
+		// OnDemand set to false is equivalent to KeepAlive set to true.
+		p.OnDemand != nil && !*p.OnDemand ||
+		p.StartOnMount ||
+		p.StartInterval > 0 ||
+		len(p.WatchPaths) > 0 ||
+		len(p.QueueDirectories) > 0
 }
 
 func parsePlists(entryType string, folders []string) (records []*Autorun) {
@@ -89,7 +201,7 @@ func parsePlists(entryType string, folders []string) (records []*Autorun) {
 			}
 
 			// We skip those that do not start automatically.
-			if !p.RunAtLoad {
+			if !p.startsAutomatically() {
 				continue
 			}
 
